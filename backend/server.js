@@ -32,7 +32,11 @@ app.use(
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
-// Healthcheck Endpoint
+// Healthcheck & Root Endpoints
+app.get('/', (req, res) => {
+  res.json({ message: '🚀 SiteMaster Pro Backend API is running live!', status: 'ok', timestamp: new Date() });
+});
+
 app.get('/health', (req, res) => {
   res.json({ status: 'ok', service: 'SiteMaster Pro API', timestamp: new Date() });
 });
