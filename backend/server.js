@@ -50,12 +50,14 @@ const connectDB = async () => {
     return;
   }
 
-  const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/sitemaster_pro';
+  const DEFAULT_ATLAS_URI = 'mongodb+srv://anum32941_db_user:%23%40k_.USiP3VaHLw@cluster0.pegbvhi.mongodb.net/sitemaster_pro?retryWrites=true&w=majority';
+  const MONGODB_URI = process.env.MONGODB_URI || DEFAULT_ATLAS_URI;
 
   try {
     console.log('Attempting fast MongoDB connection to Atlas Database...');
     await mongoose.connect(MONGODB_URI, { 
-      serverSelectionTimeoutMS: 8000,
+      serverSelectionTimeoutMS: 15000,
+      connectTimeoutMS: 15000,
       maxPoolSize: 10,
       socketTimeoutMS: 45000,
     });
