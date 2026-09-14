@@ -41,31 +41,6 @@ app.get('/health', (req, res) => {
   res.json({ status: 'ok', service: 'SiteMaster Pro API', timestamp: new Date() });
 });
 
-// API Routes
-app.use('/auth', authRoutes);
-app.use('/users', userRoutes);
-app.use('/sites', siteRoutes);
-app.use('/requests', requestRoutes);
-app.use('/activity', activityRoutes);
-app.use('/inventory', inventoryRoutes);
-app.use('/dashboard', dashboardRoutes);
-app.use('/audit-log', auditLogRoutes);
-app.use('/site-finance', siteFinanceRoutes);
-
-// Global 404 Handler
-app.use((req, res) => {
-  res.status(404).json({ message: `Cannot ${req.method} ${req.originalUrl}` });
-});
-
-// Global Error Handler
-app.use((err, req, res, next) => {
-  console.error('Unhandled Backend Error:', err);
-  res.status(err.status || 500).json({
-    message: err.message || 'Internal Server Error',
-    error: process.env.NODE_ENV === 'development' ? err : undefined,
-  });
-});
-
 // Database Connection Helper
 let isDbConnected = false;
 
@@ -104,15 +79,43 @@ const connectDB = async () => {
   }
 };
 
-// Database connection middleware for Vercel & local server
+// Database connection middleware MUST run before API routes
 app.use(async (req, res, next) => {
   try {
     await connectDB();
     next();
   } catch (err) {
-    console.error('Database connection middleware error:', err);
-    res.status(500).json({ message: 'Database Connection Error', error: err.message });
+    console.error('Database connection middleware error:', err.message);
+    res.status(500).json({ 
+      message: 'Database Connection Error. Please ensure MongoDB Atlas IP Whitelist (0.0.0.0/0) is enabled in Atlas Network Access.', 
+      error: err.message 
+    });
   }
+});
+
+// API Routes
+app.use('/auth', authRoutes);
+app.use('/users', userRoutes);
+app.use('/sites', siteRoutes);
+app.use('/requests', requestRoutes);
+app.use('/activity', activityRoutes);
+app.use('/inventory', inventoryRoutes);
+app.use('/dashboard', dashboardRoutes);
+app.use('/audit-log', auditLogRoutes);
+app.use('/site-finance', siteFinanceRoutes);
+
+// Global 404 Handler
+app.use((req, res) => {
+  res.status(404).json({ message: `Cannot ${req.method} ${req.originalUrl}` });
+});
+
+// Global Error Handler
+app.use((err, req, res, next) => {
+  console.error('Unhandled Backend Error:', err);
+  res.status(err.status || 500).json({
+    message: err.message || 'Internal Server Error',
+    error: process.env.NODE_ENV === 'development' ? err : undefined,
+  });
 });
 
 // Start local server if not on Vercel
