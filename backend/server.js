@@ -62,43 +62,65 @@ app.use((err, req, res, next) => {
   });
 });
 
-// Database Connection & Server Listener
-import { MongoMemoryServer } from 'mongodb-memory-server';
+// Database Connection Helper
+let isDbConnected = false;
 
 const connectDB = async () => {
-  const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/sitemaster_pro';
-
-  if (MONGODB_URI.includes('YOUR_PASSWORD_HERE') || MONGODB_URI.includes('<db_password>') || MONGODB_URI.includes('<PASSWORD>')) {
-    console.warn('⚠️  ALERT: MongoDB URI standard password placeholder detected in backend/.env!');
-    console.warn('⚠️  Please replace YOUR_PASSWORD_HERE with your actual MongoDB database password in backend/.env to connect to your live Atlas database.');
+  if (isDbConnected || mongoose.connection.readyState >= 1) {
+    isDbConnected = true;
+    return;
   }
+
+  const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/sitemaster_pro';
 
   try {
     console.log('Attempting MongoDB connection to Atlas/Real Database...');
     await mongoose.connect(MONGODB_URI, { serverSelectionTimeoutMS: 10000 });
+    isDbConnected = true;
     console.log('✅ Connected successfully to Live MongoDB Atlas Database!');
   } catch (err) {
     console.error('❌ Live MongoDB Connection Error:', err.message);
-    if (err.message.includes('IP that isn\'t whitelisted') || err.name === 'MongooseServerSelectionError' || err.message.includes('authentication failed')) {
-      console.warn('⚠️  ALERT: MongoDB Atlas connection failed. Reasons can be:');
-      console.warn('   1. Invalid password in backend/.env');
-      console.warn('   2. Your IP address is not whitelisted in MongoDB Atlas Network Access (allow 0.0.0.0/0)');
+    if (!process.env.VERCEL) {
+      console.warn('⚠️ Initializing MongoMemoryServer fallback instance...');
+      const { MongoMemoryServer } = await import('mongodb-memory-server');
+      const mongoServer = await MongoMemoryServer.create();
+      const mongoUri = mongoServer.getUri();
+      await mongoose.connect(mongoUri);
+      isDbConnected = true;
+      console.log('✅ Connected to In-Memory Fallback MongoDB Database:', mongoUri);
+    } else {
+      throw err;
     }
-    console.warn('⚠️ Initializing MongoMemoryServer fallback instance...');
-    const mongoServer = await MongoMemoryServer.create();
-    const mongoUri = mongoServer.getUri();
-    await mongoose.connect(mongoUri);
-    console.log('✅ Connected to In-Memory Fallback MongoDB Database:', mongoUri);
   }
 
-  await seedDatabase();
-  app.listen(PORT, () => {
-    console.log(`🚀 SiteMaster Pro Backend Server listening on port ${PORT}`);
-  });
+  try {
+    await seedDatabase();
+  } catch (seedErr) {
+    console.warn('Seed database warning:', seedErr.message);
+  }
 };
 
-connectDB().catch((err) => {
-  console.error('❌ Database Initialization Failed:', err);
-  process.exit(1);
+// Database connection middleware for Vercel & local server
+app.use(async (req, res, next) => {
+  try {
+    await connectDB();
+    next();
+  } catch (err) {
+    console.error('Database connection middleware error:', err);
+    res.status(500).json({ message: 'Database Connection Error', error: err.message });
+  }
 });
+
+// Start local server if not on Vercel
+if (!process.env.VERCEL) {
+  connectDB().then(() => {
+    app.listen(PORT, () => {
+      console.log(`🚀 SiteMaster Pro Backend Server listening on port ${PORT}`);
+    });
+  }).catch((err) => {
+    console.error('❌ Database Initialization Failed:', err);
+  });
+}
+
+export default app;
 
