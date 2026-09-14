@@ -1,3 +1,6 @@
+# Frontend folder
+frontend/
+
 # Node modules & dependencies
 node_modules/
 backend/node_modules/
