@@ -126,6 +126,12 @@ router.post('/logout', protect, async (req, res) => {
   }
 });
 
+// @route GET /auth/me
+router.get('/me', protect, async (req, res) => {
+  const user = await User.findById(req.user._id).populate('assignedSiteIds', 'name location currentPaymentPhase');
+  return res.json({ user: user.toSafeObject() });
+});
+
 // @route POST /auth/reset-database
 router.post('/reset-database', async (req, res) => {
   try {

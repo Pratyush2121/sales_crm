@@ -72,7 +72,7 @@ export async function seedDatabase(force = false) {
     siteA.assignedAdminId = adminA._id;
     await siteA.save();
 
-    // 5. Payment Phases for Site A & Site B
+    // 5. Payment Phases for Site A
     await PaymentPhase.create([
       {
         siteId: siteA._id,
@@ -87,14 +87,6 @@ export async function seedDatabase(force = false) {
         phaseNumber: 2,
         phaseTitle: 'Phase 2 - Foundation Pours & Slab 1',
         amount: 750000,
-        status: 'in_progress',
-        setBy: masterAdmin._id,
-      },
-      {
-        siteId: siteB._id,
-        phaseNumber: 1,
-        phaseTitle: 'Phase 1 - Land Excavation & Grading',
-        amount: 300000,
         status: 'in_progress',
         setBy: masterAdmin._id,
       },
