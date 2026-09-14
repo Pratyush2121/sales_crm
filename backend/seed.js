@@ -8,15 +8,26 @@ import Request from './models/Request.js';
 import AuditLog from './models/AuditLog.js';
 import { calculateDay } from './utils/auditHelper.js';
 
-export async function seedDatabase() {
+export async function resetDatabase() {
+  await User.deleteMany({});
+  await Site.deleteMany({});
+  await PaymentPhase.deleteMany({});
+  await InventoryItem.deleteMany({});
+  await Activity.deleteMany({});
+  await Request.deleteMany({});
+  await AuditLog.deleteMany({});
+  console.log('🧹 Database reset completed successfully!');
+  await seedDatabase(true);
+}
+
+export async function seedDatabase(force = false) {
   try {
     const userCount = await User.countDocuments();
-    if (userCount > 0) {
-      console.log('Database already populated. Skipping seeder.');
+    if (userCount > 0 && !force) {
       return;
     }
 
-    console.log('Seeding fresh demo database for SiteMaster Pro...');
+    console.log('Seeding fresh database for SiteMaster Pro...');
 
     // 1. Password Hashing
     const salt = await bcrypt.genSalt(10);
@@ -24,7 +35,7 @@ export async function seedDatabase() {
 
     // 2. Create Master Admin
     const masterAdmin = await User.create({
-      name: 'Rajesh Sharma (Master Admin)',
+      name: 'Master Admin',
       email: 'master@sitemaster.com',
       passwordHash: defaultPasswordHash,
       role: 'master_admin',
@@ -33,22 +44,15 @@ export async function seedDatabase() {
 
     // 3. Create Sample Sites
     const siteA = await Site.create({
-      name: 'Skyline Tower Site A',
+      name: 'Main Site Project Alpha',
       location: 'Sector 62, Noida, UP',
-      currentPaymentPhase: 'Phase 2 - Foundation Pours',
-      createdBy: masterAdmin._id,
-    });
-
-    const siteB = await Site.create({
-      name: 'Metro Villa Project B',
-      location: 'Whitefield, Bengaluru, KA',
-      currentPaymentPhase: 'Phase 1 - Land Excavation',
+      currentPaymentPhase: 'Phase 1 - Initial Phase',
       createdBy: masterAdmin._id,
     });
 
     // 4. Create Supervisors & Admins
     const supervisorA = await User.create({
-      name: 'Amit Verma (Supervisor - Site A)',
+      name: 'Site Supervisor',
       email: 'supervisor@sitemaster.com',
       passwordHash: defaultPasswordHash,
       role: 'supervisor',
@@ -56,20 +60,17 @@ export async function seedDatabase() {
     });
 
     const adminA = await User.create({
-      name: 'Priya Mehta (Admin Approver)',
+      name: 'Site Admin',
       email: 'admin@sitemaster.com',
       passwordHash: defaultPasswordHash,
       role: 'admin',
-      assignedSiteIds: [siteA._id, siteB._id],
+      assignedSiteIds: [siteA._id],
     });
 
     // Link supervisor & admin back to site
     siteA.assignedSupervisorId = supervisorA._id;
     siteA.assignedAdminId = adminA._id;
     await siteA.save();
-
-    siteB.assignedAdminId = adminA._id;
-    await siteB.save();
 
     // 5. Payment Phases for Site A & Site B
     await PaymentPhase.create([

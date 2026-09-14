@@ -53,10 +53,19 @@ const connectDB = async () => {
   const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/sitemaster_pro';
 
   try {
-    console.log('Attempting MongoDB connection to Atlas/Real Database...');
-    await mongoose.connect(MONGODB_URI, { serverSelectionTimeoutMS: 10000 });
+    console.log('Attempting fast MongoDB connection to Atlas Database...');
+    await mongoose.connect(MONGODB_URI, { 
+      serverSelectionTimeoutMS: 8000,
+      maxPoolSize: 10,
+      socketTimeoutMS: 45000,
+    });
     isDbConnected = true;
     console.log('✅ Connected successfully to Live MongoDB Atlas Database!');
+
+    const userCount = await User.countDocuments();
+    if (userCount === 0) {
+      await seedDatabase();
+    }
   } catch (err) {
     console.error('❌ Live MongoDB Connection Error:', err.message);
     if (!process.env.VERCEL) {
@@ -67,15 +76,10 @@ const connectDB = async () => {
       await mongoose.connect(mongoUri);
       isDbConnected = true;
       console.log('✅ Connected to In-Memory Fallback MongoDB Database:', mongoUri);
+      await seedDatabase();
     } else {
       throw err;
     }
-  }
-
-  try {
-    await seedDatabase();
-  } catch (seedErr) {
-    console.warn('Seed database warning:', seedErr.message);
   }
 };
 

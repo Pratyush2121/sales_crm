@@ -126,10 +126,15 @@ router.post('/logout', protect, async (req, res) => {
   }
 });
 
-// @route GET /auth/me
-router.get('/me', protect, async (req, res) => {
-  const user = await User.findById(req.user._id).populate('assignedSiteIds', 'name location currentPaymentPhase');
-  return res.json({ user: user.toSafeObject() });
+// @route POST /auth/reset-database
+router.post('/reset-database', async (req, res) => {
+  try {
+    const { resetDatabase } = await import('../seed.js');
+    await resetDatabase();
+    return res.json({ message: '✅ Database reset completed successfully! Default accounts restored.' });
+  } catch (error) {
+    return res.status(500).json({ message: 'Database reset failed', error: error.message });
+  }
 });
 
 export default router;
