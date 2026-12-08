@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import express from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
@@ -24,14 +25,14 @@ const generateTokens = (user) => {
 
   const accessToken = jwt.sign(
     payload,
-    process.env.JWT_SECRET || 'sitemaster_super_secret_jwt_key_2026_x987',
+    process.env.JWT_SECRET,
     { expiresIn: process.env.JWT_EXPIRES_IN || '1d' }
   );
 
   const refreshToken = jwt.sign(
     payload,
-    process.env.JWT_REFRESH_SECRET || 'sitemaster_super_secret_refresh_key_2026_y654',
-    { expiresIn: process.env.JWT_REFRESH_EXPIRES_IN || '7d' }
+    process.env.JWT_REFRESH_SECRET,
+    { expiresIn: process.env.JWT_REFRESH_EXPIRES_IN || '7d', jwtid: randomUUID() }
   );
 
   return { accessToken, refreshToken };
@@ -94,17 +95,20 @@ router.post('/refresh', async (req, res) => {
 
     const decoded = jwt.verify(
       refreshToken,
-      process.env.JWT_REFRESH_SECRET || 'sitemaster_super_secret_refresh_key_2026_y654'
+      process.env.JWT_REFRESH_SECRET
     );
 
     const user = await User.findById(decoded.id);
-    if (!user || user.refreshToken !== refreshToken) {
+    if (!user || !user.isActive || user.refreshToken !== refreshToken) {
       return res.status(401).json({ message: 'Invalid or revoked refresh token' });
     }
 
     const tokens = generateTokens(user);
-    user.refreshToken = tokens.refreshToken;
-    await user.save();
+    const rotation = await User.updateOne(
+      { _id: user._id, refreshToken, isActive: true },
+      { $set: { refreshToken: tokens.refreshToken } }
+    );
+    if (!rotation.modifiedCount) return res.status(401).json({ message: 'Invalid or revoked refresh token' });
 
     return res.json({
       token: tokens.accessToken,
@@ -130,17 +134,6 @@ router.post('/logout', protect, async (req, res) => {
 router.get('/me', protect, async (req, res) => {
   const user = await User.findById(req.user._id).populate('assignedSiteIds', 'name location currentPaymentPhase');
   return res.json({ user: user.toSafeObject() });
-});
-
-// @route POST /auth/reset-database
-router.post('/reset-database', async (req, res) => {
-  try {
-    const { resetDatabase } = await import('../seed.js');
-    await resetDatabase();
-    return res.json({ message: '✅ Database reset completed successfully! Default accounts restored.' });
-  } catch (error) {
-    return res.status(500).json({ message: 'Database reset failed', error: error.message });
-  }
 });
 
 export default router;

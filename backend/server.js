@@ -13,12 +13,14 @@ import inventoryRoutes from './routes/inventoryRoutes.js';
 import dashboardRoutes from './routes/dashboardRoutes.js';
 import auditLogRoutes from './routes/auditLogRoutes.js';
 import siteFinanceRoutes from './routes/siteFinanceRoutes.js';
-import { seedDatabase } from './seed.js';
 
 dotenv.config();
 
 const app = express();
 const PORT = process.env.PORT || 5000;
+
+const missingSecurityVariables = ['JWT_SECRET', 'JWT_REFRESH_SECRET']
+  .filter(key => !process.env[key]?.trim());
 
 // Security Middlewares
 app.use(helmet({ crossOriginResourcePolicy: false }));
@@ -41,62 +43,44 @@ app.get('/health', (req, res) => {
   res.json({ status: 'ok', service: 'SiteMaster Pro API', timestamp: new Date() });
 });
 
-// Database Connection Helper
-let isDbConnected = false;
+let connecting;
 
 const connectDB = async () => {
-  if (isDbConnected || mongoose.connection.readyState >= 1) {
-    isDbConnected = true;
-    return;
-  }
-
-  const DEFAULT_ATLAS_URI = 'mongodb+srv://anum32941_db_user:%23%40k_.USiP3VaHLw@cluster0.pegbvhi.mongodb.net/sitemaster_pro?retryWrites=true&w=majority';
-  const MONGODB_URI = process.env.MONGODB_URI || DEFAULT_ATLAS_URI;
-
-  try {
-    console.log('Attempting fast MongoDB connection to Atlas Database...');
-    await mongoose.connect(MONGODB_URI, { 
-      serverSelectionTimeoutMS: 15000,
-      connectTimeoutMS: 15000,
+  if (missingSecurityVariables.length) throw new Error('Missing ' + missingSecurityVariables.join(', '));
+  if (mongoose.connection.readyState === 1) return;
+  if (!connecting) {
+    const uri = process.env.MONGODB_URI;
+    if (!uri) throw new Error('MONGODB_URI is required');
+    connecting = mongoose.connect(uri, {
+      serverSelectionTimeoutMS: 10000,
+      connectTimeoutMS: 10000,
       maxPoolSize: 10,
-      socketTimeoutMS: 45000,
+    }).finally(() => {
+      connecting = undefined;
     });
-    isDbConnected = true;
-    console.log('✅ Connected successfully to Live MongoDB Atlas Database!');
-
-    const userCount = await User.countDocuments();
-    if (userCount === 0) {
-      await seedDatabase();
-    }
-  } catch (err) {
-    console.error('❌ Live MongoDB Connection Error:', err.message);
-    if (!process.env.VERCEL) {
-      console.warn('⚠️ Initializing MongoMemoryServer fallback instance...');
-      const { MongoMemoryServer } = await import('mongodb-memory-server');
-      const mongoServer = await MongoMemoryServer.create();
-      const mongoUri = mongoServer.getUri();
-      await mongoose.connect(mongoUri);
-      isDbConnected = true;
-      console.log('✅ Connected to In-Memory Fallback MongoDB Database:', mongoUri);
-      await seedDatabase();
-    } else {
-      throw err;
-    }
   }
+  await connecting;
 };
 
-// Database connection middleware MUST run before API routes
+app.get('/ready', async (req, res) => {
+  try {
+    await connectDB();
+    await mongoose.connection.db.command({ ping: 1 });
+    return res.json({ status: 'ready' });
+  } catch {
+    return res.status(503).json({ status: 'unavailable' });
+  }
+});
+
 app.use(async (req, res, next) => {
   try {
     await connectDB();
-    next();
-  } catch (err) {
-    console.error('Database connection middleware error:', err.message);
-    res.status(500).json({ 
-      message: 'Database Connection Error. Please ensure MongoDB Atlas IP Whitelist (0.0.0.0/0) is enabled in Atlas Network Access.', 
-      error: err.message 
-    });
+  } catch (error) {
+    console.error('MongoDB connection failed:', error.name, error.code ?? '');
+    return res.status(503).json({ message: 'Database temporarily unavailable' });
   }
+
+  next();
 });
 
 // API Routes
@@ -128,12 +112,12 @@ app.use((err, req, res, next) => {
 if (!process.env.VERCEL) {
   connectDB().then(() => {
     app.listen(PORT, () => {
-      console.log(`🚀 SiteMaster Pro Backend Server listening on port ${PORT}`);
+      console.log('SiteMaster Pro API listening on port ' + PORT);
     });
-  }).catch((err) => {
-    console.error('❌ Database Initialization Failed:', err);
+  }).catch(error => {
+    console.error('Backend could not start:', missingSecurityVariables.length || !process.env.MONGODB_URI ? error.message : error.name);
+    process.exitCode = 1;
   });
 }
 
 export default app;
-

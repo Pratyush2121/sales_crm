@@ -172,7 +172,7 @@ router.put('/:id', requireRole(['admin', 'master_admin']), async (req, res) => {
 
     if (req.user.role === 'admin') {
       const assignedIds = (req.user.assignedSiteIds || []).map((id) => id.toString());
-      if (!assignedIds.includes(tx.siteId.toString())) {
+      if (!assignedIds.includes(tx.siteId.toString()) || (siteId && !assignedIds.includes(String(siteId)))) {
         return res.status(403).json({ message: 'Cannot edit finance record for unassigned site' });
       }
     }

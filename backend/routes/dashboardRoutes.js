@@ -15,28 +15,25 @@ router.use(protect, requireRole(['master_admin']));
 // @route GET /dashboard/summary (Company-wide overview summary)
 router.get('/summary', async (req, res) => {
   try {
-    const totalSites = await Site.countDocuments();
-    const pendingRequests = await Request.countDocuments({ status: 'pending' });
-
-    const masterInventory = await InventoryItem.find({ ownerScope: 'MASTER' });
-    const masterStockValue = masterInventory.reduce(
-      (sum, item) => sum + item.quantity * item.unitCost,
-      0
-    );
-
-    const siteInventory = await InventoryItem.find({ ownerScope: 'site' });
-    const siteStockValue = siteInventory.reduce(
-      (sum, item) => sum + item.quantity * item.unitCost,
-      0
-    );
-
-    const approvedRequests = await Request.find({ status: 'approved' });
-    const totalRequestSpend = approvedRequests.reduce((sum, req) => sum + (req.amount || 0), 0);
-
-    const paymentPhases = await PaymentPhase.find({ status: 'completed' });
-    const totalPhaseSpend = paymentPhases.reduce((sum, phase) => sum + (phase.amount || 0), 0);
-
-    const totalCompanySpend = totalRequestSpend + totalPhaseSpend;
+    const [totalSites, pendingRequests, stockValues, requestSpend, phaseSpend] = await Promise.all([
+      Site.countDocuments(),
+      Request.countDocuments({ status: 'pending' }),
+      InventoryItem.aggregate([
+        { $match: { ownerScope: { $in: ['MASTER', 'site'] } } },
+        { $group: { _id: '$ownerScope', value: { $sum: { $multiply: ['$quantity', '$unitCost'] } } } },
+      ]),
+      Request.aggregate([
+        { $match: { status: 'approved' } },
+        { $group: { _id: null, value: { $sum: '$amount' } } },
+      ]),
+      PaymentPhase.aggregate([
+        { $match: { status: 'completed' } },
+        { $group: { _id: null, value: { $sum: '$amount' } } },
+      ]),
+    ]);
+    const masterStockValue = stockValues.find(value => value._id === 'MASTER')?.value ?? 0;
+    const siteStockValue = stockValues.find(value => value._id === 'site')?.value ?? 0;
+    const totalCompanySpend = (requestSpend[0]?.value ?? 0) + (phaseSpend[0]?.value ?? 0);
 
     return res.json({
       totalSites,

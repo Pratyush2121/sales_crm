@@ -8,22 +8,10 @@ import Request from './models/Request.js';
 import AuditLog from './models/AuditLog.js';
 import { calculateDay } from './utils/auditHelper.js';
 
-export async function resetDatabase() {
-  await User.deleteMany({});
-  await Site.deleteMany({});
-  await PaymentPhase.deleteMany({});
-  await InventoryItem.deleteMany({});
-  await Activity.deleteMany({});
-  await Request.deleteMany({});
-  await AuditLog.deleteMany({});
-  console.log('🧹 Database reset completed successfully!');
-  await seedDatabase(true);
-}
-
-export async function seedDatabase(force = false) {
+export async function seedDatabase() {
   try {
     const userCount = await User.countDocuments();
-    if (userCount > 0 && !force) {
+    if (userCount > 0) {
       return;
     }
 
@@ -207,7 +195,6 @@ export async function seedDatabase(force = false) {
 
     console.log('----------------------------------------------------');
     console.log('✅ Demo Database Seeded Successfully!');
-    console.log('Default Accounts (Password for all: Password123!):');
     console.log('1. Master Admin: master@sitemaster.com');
     console.log('2. Admin:        admin@sitemaster.com');
     console.log('3. Supervisor:   supervisor@sitemaster.com');

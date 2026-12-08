@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import express from 'express';
 import InventoryItem from '../models/InventoryItem.js';
 import InventoryTransfer from '../models/InventoryTransfer.js';
@@ -31,39 +32,30 @@ router.post(
   async (req, res) => {
     try {
       const { name, quantity, unit, unitCost, paidToName, debitBy, managedBy, paidAmount } = req.body;
-      if (!name || quantity === undefined) {
-        return res.status(400).json({ message: 'Name and quantity are required' });
+      const itemName = typeof name === 'string' ? name.trim() : '';
+      const itemUnit = typeof unit === 'string' && unit.trim() ? unit.trim() : 'units';
+      const qty = Number(quantity);
+      const cost = unitCost === undefined ? undefined : Number(unitCost);
+      const paid = paidAmount === undefined ? 0 : Number(paidAmount);
+      if (!itemName || !Number.isFinite(qty) || qty <= 0 ||
+          (cost !== undefined && (!Number.isFinite(cost) || cost < 0)) ||
+          !Number.isFinite(paid) || paid < 0) {
+        return res.status(400).json({ message: 'Enter a material name, positive quantity, and valid costs' });
       }
 
-      const imageUrl = req.uploadedImageUrl || req.body.imageUrl || '';
+      const fields = {};
+      const imageUrl = req.uploadedImageUrl || req.body.imageUrl;
+      if (imageUrl) fields.imageUrl = imageUrl;
+      if (cost !== undefined) fields.unitCost = cost;
+      if (paidToName) fields.paidToName = paidToName;
+      if (debitBy) fields.debitBy = debitBy;
+      if (managedBy) fields.managedBy = managedBy;
 
-      // Check if item already exists in Master pool
-      let masterItem = await InventoryItem.findOne({ name: new RegExp(`^${name}$`, 'i'), ownerScope: 'MASTER' });
-      if (masterItem) {
-        masterItem.quantity += parseFloat(quantity);
-        if (unitCost !== undefined) masterItem.unitCost = parseFloat(unitCost);
-        if (unit) masterItem.unit = unit;
-        if (imageUrl) masterItem.imageUrl = imageUrl;
-        if (paidToName) masterItem.paidToName = paidToName;
-        if (debitBy) masterItem.debitBy = debitBy;
-        if (managedBy) masterItem.managedBy = managedBy;
-        if (paidAmount !== undefined) masterItem.paidAmount = (masterItem.paidAmount || 0) + parseFloat(paidAmount);
-        await masterItem.save();
-      } else {
-        masterItem = await InventoryItem.create({
-          name,
-          quantity: parseFloat(quantity),
-          unit: unit || 'units',
-          unitCost: parseFloat(unitCost) || 0,
-          ownerScope: 'MASTER',
-          siteId: null,
-          imageUrl,
-          paidToName: paidToName || '',
-          debitBy: debitBy || '',
-          managedBy: managedBy || '',
-          paidAmount: parseFloat(paidAmount) || 0,
-        });
-      }
+      const masterItem = await InventoryItem.findOneAndUpdate(
+        { name: itemName, unit: itemUnit, ownerScope: 'MASTER' },
+        { $inc: { quantity: qty, paidAmount: paid }, $set: fields },
+        { upsert: true, new: true, runValidators: true, collation: { locale: 'en', strength: 2 } }
+      );
 
       await logAudit({
         user: req.user,
@@ -89,14 +81,23 @@ router.put('/:id', requireRole(['master_admin', 'admin']), upload.single('image'
       return res.status(404).json({ message: 'Inventory item not found' });
     }
 
+    if (req.user.role === 'admin' && (item.ownerScope !== 'site' || !req.user.assignedSiteIds.some(id => id.equals(item.siteId)))) {
+      return res.status(403).json({ message: 'Cannot edit inventory outside assigned sites' });
+    }
+
+    const amounts = [quantity, unitCost, paidAmount].filter(value => value !== undefined);
+    if (amounts.some(value => !Number.isFinite(Number(value)) || Number(value) < 0)) {
+      return res.status(400).json({ message: 'Quantity, unit cost and paid amount must be non-negative numbers' });
+    }
+
     if (name) item.name = name;
-    if (quantity !== undefined) item.quantity = parseFloat(quantity);
+    if (quantity !== undefined) item.quantity = Number(quantity);
     if (unit) item.unit = unit;
-    if (unitCost !== undefined) item.unitCost = parseFloat(unitCost);
+    if (unitCost !== undefined) item.unitCost = Number(unitCost);
     if (paidToName !== undefined) item.paidToName = paidToName;
     if (debitBy !== undefined) item.debitBy = debitBy;
     if (managedBy !== undefined) item.managedBy = managedBy;
-    if (paidAmount !== undefined) item.paidAmount = parseFloat(paidAmount) || 0;
+    if (paidAmount !== undefined) item.paidAmount = Number(paidAmount);
     if (req.uploadedImageUrl) item.imageUrl = req.uploadedImageUrl;
     else if (req.body.imageUrl) item.imageUrl = req.body.imageUrl;
 
@@ -141,86 +142,71 @@ router.delete('/:id', requireRole(['master_admin']), async (req, res) => {
 
 // @route POST /inventory/transfer (Master Admin only: Transfer from Master -> Site)
 router.post('/transfer', requireRole(['master_admin']), async (req, res) => {
+  const { masterItemId, siteId, quantity } = req.body;
+  const qtyToTransfer = Number(quantity);
+  if (!mongoose.isValidObjectId(masterItemId) || !mongoose.isValidObjectId(siteId) ||
+      !Number.isFinite(qtyToTransfer) || qtyToTransfer <= 0) {
+    return res.status(400).json({ message: 'Valid item, site, and positive quantity are required' });
+  }
+
   try {
-    const { masterItemId, siteId, quantity } = req.body;
-    const qtyToTransfer = parseFloat(quantity);
+    const result = await mongoose.connection.transaction(async session => {
+      const targetSite = await Site.findById(siteId).session(session);
+      if (!targetSite) return { status: 404, body: { message: 'Target site not found' } };
 
-    if (!masterItemId || !siteId || !qtyToTransfer || qtyToTransfer <= 0) {
-      return res.status(400).json({ message: 'masterItemId, siteId, and a positive quantity are required' });
-    }
+      const scope = { _id: masterItemId, ownerScope: 'MASTER' };
+      const masterItem = await InventoryItem.findOneAndUpdate(
+        { ...scope, quantity: { $gte: qtyToTransfer } },
+        { $inc: { quantity: -qtyToTransfer } },
+        { new: true, session }
+      );
+      if (!masterItem) {
+        const current = await InventoryItem.findOne(scope).session(session);
+        return current
+          ? { status: 400, body: { message: 'Insufficient master stock. Available: ' + current.quantity } }
+          : { status: 404, body: { message: 'Master inventory item not found' } };
+      }
 
-    const masterItem = await InventoryItem.findById(masterItemId);
-    if (!masterItem || masterItem.ownerScope !== 'MASTER') {
-      return res.status(404).json({ message: 'Master inventory item not found' });
-    }
+      const siteItem = await InventoryItem.findOneAndUpdate(
+        { name: masterItem.name, unit: masterItem.unit, ownerScope: 'site', siteId },
+        {
+          $inc: { quantity: qtyToTransfer },
+          $set: { unitCost: masterItem.unitCost },
+          $setOnInsert: { imageUrl: masterItem.imageUrl },
+        },
+        { new: true, upsert: true, session, collation: { locale: 'en', strength: 2 } }
+      );
 
-    if (masterItem.quantity < qtyToTransfer) {
-      return res.status(400).json({
-        message: `Insufficient Master stock! Available: ${masterItem.quantity} ${masterItem.unit}, Requested: ${qtyToTransfer}`,
-      });
-    }
-
-    const targetSite = await Site.findById(siteId);
-    if (!targetSite) {
-      return res.status(404).json({ message: 'Target site not found' });
-    }
-
-    // Deduct quantity from Master Pool
-    masterItem.quantity -= qtyToTransfer;
-    await masterItem.save();
-
-    // Check if item already exists at target site
-    let siteItem = await InventoryItem.findOne({
-      name: new RegExp(`^${masterItem.name}$`, 'i'),
-      ownerScope: 'site',
-      siteId,
-    });
-
-    if (siteItem) {
-      siteItem.quantity += qtyToTransfer;
-      siteItem.unitCost = masterItem.unitCost; // carry forward unit cost
-      await siteItem.save();
-    } else {
-      siteItem = await InventoryItem.create({
-        name: masterItem.name,
+      const transfer = await new InventoryTransfer({
+        itemId: masterItem._id,
+        itemName: masterItem.name,
+        fromScope: 'MASTER',
+        toScope: siteId,
         quantity: qtyToTransfer,
-        unit: masterItem.unit,
-        unitCost: masterItem.unitCost,
-        ownerScope: 'site',
+        unitCostAtTransfer: masterItem.unitCost,
+        transferredBy: req.user._id,
+      }).save({ session });
+
+      await logAudit({
+        user: req.user,
+        action: 'TRANSFER',
+        targetType: 'InventoryItem',
+        targetId: siteItem._id,
         siteId,
-        imageUrl: masterItem.imageUrl,
+        details: 'Transferred ' + qtyToTransfer + ' ' + masterItem.unit + ' of ' + masterItem.name + ' to ' + targetSite.name,
+        session,
       });
-    }
 
-    // Create transfer audit record
-    const transferRecord = await InventoryTransfer.create({
-      itemId: masterItem._id,
-      itemName: masterItem.name,
-      fromScope: 'MASTER',
-      toScope: siteId,
-      quantity: qtyToTransfer,
-      unitCostAtTransfer: masterItem.unitCost,
-      transferredBy: req.user._id,
-      timestamp: new Date(),
+      return {
+        status: 200,
+        body: { message: 'Transfer successful', transfer, updatedMasterQuantity: masterItem.quantity, siteItem },
+      };
     });
 
-    await logAudit({
-      user: req.user,
-      action: 'TRANSFER',
-      targetType: 'InventoryItem',
-      targetId: siteItem._id,
-      siteId,
-      details: `Transferred ${qtyToTransfer} ${masterItem.unit} of '${masterItem.name}' (Unit Cost: $${masterItem.unitCost}) to site '${targetSite.name}'`,
-    });
-
-    return res.status(200).json({
-      message: 'Transfer successful',
-      transfer: transferRecord,
-      updatedMasterQuantity: masterItem.quantity,
-      siteItem,
-    });
+    return res.status(result.status).json(result.body);
   } catch (error) {
-    return res.status(500).json({ message: 'Error performing stock transfer', error: error.message });
+    console.error('Stock transfer failed:', error.name);
+    return res.status(500).json({ message: 'Stock transfer could not be completed' });
   }
 });
 
@@ -242,9 +228,9 @@ router.get('/:siteId', requireSiteAccess(), async (req, res) => {
 router.patch('/:id/usage', requireRole(['supervisor', 'master_admin']), async (req, res) => {
   try {
     const { quantityUsed, notes } = req.body;
-    const usedQty = parseFloat(quantityUsed);
+    const usedQty = Number(quantityUsed);
 
-    if (!usedQty || usedQty <= 0) {
+    if (!Number.isFinite(usedQty) || usedQty <= 0) {
       return res.status(400).json({ message: 'A positive quantityUsed value is required' });
     }
 
@@ -267,8 +253,12 @@ router.patch('/:id/usage', requireRole(['supervisor', 'master_admin']), async (r
       });
     }
 
-    item.quantity -= usedQty;
-    await item.save();
+    const updatedItem = await InventoryItem.findOneAndUpdate(
+      { _id: item._id, quantity: { $gte: usedQty } },
+      { $inc: { quantity: -usedQty } },
+      { new: true }
+    );
+    if (!updatedItem) return res.status(409).json({ message: 'Stock changed. Reload and try again.' });
 
     const site = await Site.findById(item.siteId);
 
@@ -283,7 +273,7 @@ router.patch('/:id/usage', requireRole(['supervisor', 'master_admin']), async (r
 
     return res.json({
       message: 'Inventory usage updated successfully',
-      item,
+      item: updatedItem,
     });
   } catch (error) {
     return res.status(500).json({ message: 'Error logging inventory usage', error: error.message });
@@ -291,36 +281,4 @@ router.patch('/:id/usage', requireRole(['supervisor', 'master_admin']), async (r
 });
 
 // @route PUT /inventory/:id (Master Admin / Admin edit inventory item)
-router.put('/:id', requireRole(['master_admin', 'admin']), upload.single('image'), handleImageUpload, async (req, res) => {
-  try {
-    const { name, quantity, unit, unitCost } = req.body;
-    const item = await InventoryItem.findById(req.params.id);
-    if (!item) {
-      return res.status(404).json({ message: 'Inventory item not found' });
-    }
-
-    if (name) item.name = name;
-    if (quantity !== undefined) item.quantity = parseFloat(quantity);
-    if (unit) item.unit = unit;
-    if (unitCost !== undefined) item.unitCost = parseFloat(unitCost);
-    if (req.uploadedImageUrl) item.imageUrl = req.uploadedImageUrl;
-    else if (req.body.imageUrl) item.imageUrl = req.body.imageUrl;
-
-    await item.save();
-
-    await logAudit({
-      user: req.user,
-      action: 'UPDATE',
-      targetType: 'InventoryItem',
-      targetId: item._id,
-      siteId: item.siteId || null,
-      details: `Updated inventory item: '${item.name}' (Stock: ${item.quantity} ${item.unit}, Unit Cost: ₹${item.unitCost})`,
-    });
-
-    return res.json(item);
-  } catch (error) {
-    return res.status(500).json({ message: 'Error updating inventory item', error: error.message });
-  }
-});
-
 export default router;

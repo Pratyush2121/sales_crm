@@ -17,7 +17,7 @@ export const protect = async (req, res, next) => {
 
     const decoded = jwt.verify(
       token,
-      process.env.JWT_SECRET || 'sitemaster_super_secret_jwt_key_2026_x987'
+      process.env.JWT_SECRET
     );
 
     const user = await User.findById(decoded.id).select('-passwordHash');

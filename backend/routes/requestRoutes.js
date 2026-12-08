@@ -109,6 +109,8 @@ router.patch('/:id', requireRole(['admin', 'master_admin']), async (req, res) =>
       return res.status(404).json({ message: 'Request not found' });
     }
 
+    if (!requestItem.siteId) return res.status(409).json({ message: 'Request has no valid site' });
+
     // Verify Admin site scope
     if (req.user.role === 'admin') {
       const assignedIds = (req.user.assignedSiteIds || []).map((id) => id.toString());
@@ -117,10 +119,12 @@ router.patch('/:id', requireRole(['admin', 'master_admin']), async (req, res) =>
       }
     }
 
-    requestItem.status = status;
-    requestItem.comment = comment || '';
-    requestItem.reviewedBy = req.user._id;
-    await requestItem.save();
+    const updated = await Request.findOneAndUpdate(
+      { _id: requestItem._id, status: 'pending' },
+      { $set: { status, comment: comment || '', reviewedBy: req.user._id } },
+      { new: true, runValidators: true }
+    ).populate('siteId', 'name');
+    if (!updated) return res.status(409).json({ message: 'Request has already been reviewed' });
 
     await logAudit({
       user: req.user,
@@ -131,7 +135,7 @@ router.patch('/:id', requireRole(['admin', 'master_admin']), async (req, res) =>
       details: `${status.toUpperCase()} request '${requestItem.title}' with comment: '${comment || 'No comment'}'`,
     });
 
-    return res.json(requestItem);
+    return res.json(updated);
   } catch (error) {
     return res.status(500).json({ message: 'Error updating request status', error: error.message });
   }

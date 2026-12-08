@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import express from 'express';
 import Site from '../models/Site.js';
 import PaymentPhase from '../models/PaymentPhase.js';
@@ -10,6 +11,28 @@ import { logAudit } from '../utils/auditHelper.js';
 const router = express.Router();
 
 router.use(protect);
+
+async function setSiteAssignee(site, field, role, id, session) {
+  if (id === undefined) return;
+  const assignee = id && mongoose.isObjectIdOrHexString(id)
+    ? await User.findOne({ _id: id, role, isActive: true }).session(session)
+    : null;
+  if (id && !assignee) {
+    const error = new Error('Select an active ' + role + ' for this site');
+    error.status = 400;
+    throw error;
+  }
+
+  site[field] = assignee?._id ?? null;
+  await User.updateMany(
+    { role, _id: { $ne: site[field] }, assignedSiteIds: site._id },
+    { $pull: { assignedSiteIds: site._id } },
+    { session }
+  );
+  if (assignee) {
+    await User.updateOne({ _id: assignee._id }, { $addToSet: { assignedSiteIds: site._id } }, { session });
+  }
+}
 
 // @route GET /sites
 // Master Admin gets all sites, Supervisor & Admin get ONLY assigned sites
@@ -38,44 +61,37 @@ router.post('/', requireRole(['master_admin']), async (req, res) => {
       return res.status(400).json({ message: 'Site name and location are required' });
     }
 
-    const newSite = await Site.create({
-      name,
-      location,
-      currentPaymentPhase: initialPaymentPhase || 'Phase 1 - Initial Advance',
-      createdBy: req.user._id,
-      assignedSupervisorId: assignedSupervisorId || null,
-      assignedAdminId: assignedAdminId || null,
-    });
+    const newSite = await mongoose.connection.transaction(async session => {
+      const site = new Site({
+        name,
+        location,
+        currentPaymentPhase: initialPaymentPhase || 'Phase 1 - Initial Advance',
+        createdBy: req.user._id,
+      });
+      await setSiteAssignee(site, 'assignedSupervisorId', 'supervisor', assignedSupervisorId, session);
+      await setSiteAssignee(site, 'assignedAdminId', 'admin', assignedAdminId, session);
+      await site.save({ session });
 
-    // Create initial payment phase record
-    await PaymentPhase.create({
-      siteId: newSite._id,
-      phaseNumber: 1,
-      phaseTitle: initialPaymentPhase || 'Phase 1 - Initial Advance',
-      amount: 0,
-      status: 'in_progress',
-      setBy: req.user._id,
-    });
+      await new PaymentPhase({
+        siteId: site._id,
+        phaseNumber: 1,
+        phaseTitle: site.currentPaymentPhase,
+        amount: 0,
+        status: 'in_progress',
+        setBy: req.user._id,
+      }).save({ session });
 
-    // Update assigned user models
-    if (assignedSupervisorId) {
-      await User.findByIdAndUpdate(assignedSupervisorId, { $addToSet: { assignedSiteIds: newSite._id } });
-    }
-    if (assignedAdminId) {
-      await User.findByIdAndUpdate(assignedAdminId, { $addToSet: { assignedSiteIds: newSite._id } });
-    }
-
-    await logAudit({
-      user: req.user,
-      action: 'CREATE',
-      targetType: 'Site',
-      targetId: newSite._id,
-      siteId: newSite._id,
-      details: `Created new site: ${name} (${location})`,
+      await logAudit({
+        user: req.user, action: 'CREATE', targetType: 'Site', targetId: site._id, siteId: site._id,
+        details: 'Created site ' + site.name,
+        session,
+      });
+      return site;
     });
 
     return res.status(201).json(newSite);
   } catch (error) {
+    if (error.status === 400) return res.status(400).json({ message: error.message });
     return res.status(500).json({ message: 'Error creating site', error: error.message });
   }
 });
@@ -103,42 +119,29 @@ router.get('/:id', requireSiteAccess(), async (req, res) => {
 router.put('/:id', requireRole(['master_admin']), async (req, res) => {
   try {
     const { name, location, assignedSupervisorId, assignedAdminId, currentPaymentPhase } = req.body;
-    const site = await Site.findById(req.params.id);
-    if (!site) {
-      return res.status(404).json({ message: 'Site not found' });
-    }
+    const site = await mongoose.connection.transaction(async session => {
+      const current = await Site.findById(req.params.id).session(session);
+      if (!current) return null;
 
-    if (name) site.name = name;
-    if (location) site.location = location;
-    if (currentPaymentPhase) site.currentPaymentPhase = currentPaymentPhase;
+      if (name) current.name = name;
+      if (location) current.location = location;
+      if (currentPaymentPhase) current.currentPaymentPhase = currentPaymentPhase;
+      await setSiteAssignee(current, 'assignedSupervisorId', 'supervisor', assignedSupervisorId, session);
+      await setSiteAssignee(current, 'assignedAdminId', 'admin', assignedAdminId, session);
+      await current.save({ session });
 
-    if (assignedSupervisorId !== undefined && assignedSupervisorId !== site.assignedSupervisorId?.toString()) {
-      site.assignedSupervisorId = assignedSupervisorId || null;
-      if (assignedSupervisorId) {
-        await User.findByIdAndUpdate(assignedSupervisorId, { $addToSet: { assignedSiteIds: site._id } });
-      }
-    }
-
-    if (assignedAdminId !== undefined && assignedAdminId !== site.assignedAdminId?.toString()) {
-      site.assignedAdminId = assignedAdminId || null;
-      if (assignedAdminId) {
-        await User.findByIdAndUpdate(assignedAdminId, { $addToSet: { assignedSiteIds: site._id } });
-      }
-    }
-
-    await site.save();
-
-    await logAudit({
-      user: req.user,
-      action: 'UPDATE',
-      targetType: 'Site',
-      targetId: site._id,
-      siteId: site._id,
-      details: `Updated site info: ${site.name}`,
+      await logAudit({
+        user: req.user, action: 'UPDATE', targetType: 'Site', targetId: current._id, siteId: current._id,
+        details: 'Updated site ' + current.name,
+        session,
+      });
+      return current;
     });
 
+    if (!site) return res.status(404).json({ message: 'Site not found' });
     return res.json(site);
   } catch (error) {
+    if (error.status === 400) return res.status(400).json({ message: error.message });
     return res.status(500).json({ message: 'Error updating site', error: error.message });
   }
 });
@@ -180,7 +183,7 @@ router.post('/:id/payment-phase', requireRole(['master_admin']), async (req, res
 });
 
 // @route PUT /sites/:id/payment-phase/:phaseId (Master Admin / Admin)
-router.put('/:id/payment-phase/:phaseId', requireRole(['master_admin', 'admin']), async (req, res) => {
+router.put('/:id/payment-phase/:phaseId', requireRole(['master_admin', 'admin']), requireSiteAccess(), async (req, res) => {
   try {
     const { phaseTitle, phaseNumber, amount, status } = req.body;
     const phase = await PaymentPhase.findOne({ _id: req.params.phaseId, siteId: req.params.id });

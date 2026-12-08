@@ -46,69 +46,30 @@ router.get('/', async (req, res) => {
   }
 });
 
-// @route PATCH /audit-log/:id (Master Admin edit audit log entry)
+// Record corrections as new events so the original is retained.
 router.patch('/:id', async (req, res) => {
   try {
     const { details, reason } = req.body;
-    if (!details) {
-      return res.status(400).json({ message: 'Updated details content is required' });
+    if (typeof details !== 'string' || !details.trim() || typeof reason !== 'string' || !reason.trim()) {
+      return res.status(400).json({ message: 'Correction details and reason are required' });
     }
 
-    const logItem = await AuditLog.findById(req.params.id);
-    if (!logItem) {
-      return res.status(404).json({ message: 'Audit log entry not found' });
-    }
+    const original = await AuditLog.findById(req.params.id);
+    if (!original) return res.status(404).json({ message: 'Audit log entry not found' });
 
-    const originalDetails = logItem.details;
-    logItem.details = `${details} (Edited by Master Admin)`;
-    logItem.isCorrected = true;
-    await logItem.save();
-
-    // Audit the editing of an audit log!
-    await logAudit({
+    const logItem = await logAudit({
       user: req.user,
       action: 'UPDATE',
       targetType: 'AuditLog',
-      targetId: logItem._id,
-      siteId: logItem.siteId,
-      details: `Master Admin edited Audit Log #${logItem._id}. Reason: '${reason || 'Correction'}'. Original: '${originalDetails}' -> New: '${details}'`,
-      customDay: logItem.day,
+      targetId: original._id,
+      siteId: original.siteId,
+      details: 'Correction to audit entry ' + original.id + ': ' + details.trim() + ' (Reason: ' + reason.trim() + ')',
+      required: true,
     });
 
-    return res.json({ message: 'Audit log corrected successfully', logItem });
-  } catch (error) {
-    return res.status(500).json({ message: 'Error editing audit log', error: error.message });
-  }
-});
-
-// @route DELETE /audit-log/:id (Master Admin delete audit log entry)
-router.delete('/:id', async (req, res) => {
-  try {
-    const logItem = await AuditLog.findById(req.params.id);
-    if (!logItem) {
-      return res.status(404).json({ message: 'Audit log entry not found' });
-    }
-
-    const deletedDetails = logItem.details;
-    const deletedDay = logItem.day;
-    const siteId = logItem.siteId;
-
-    await AuditLog.findByIdAndDelete(req.params.id);
-
-    // Audit the deletion of an audit log!
-    await logAudit({
-      user: req.user,
-      action: 'DELETE',
-      targetType: 'AuditLog',
-      targetId: req.params.id,
-      siteId,
-      details: `Master Admin DELETED Audit Log entry #${req.params.id} ('${deletedDetails}')`,
-      customDay: deletedDay,
-    });
-
-    return res.json({ message: 'Audit log entry deleted successfully' });
-  } catch (error) {
-    return res.status(500).json({ message: 'Error deleting audit log', error: error.message });
+    return res.json({ message: 'Audit correction recorded', logItem });
+  } catch {
+    return res.status(500).json({ message: 'Error recording audit correction' });
   }
 });
 

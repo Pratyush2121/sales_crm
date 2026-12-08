@@ -12,9 +12,9 @@ export const requireSiteAccess = () => {
     // Determine target site ID from params, body, or query
     const targetSiteId =
       req.params.siteId ||
-      req.body.siteId ||
-      req.query.siteId ||
-      req.params.id;
+      req.params.id ||
+      req.body?.siteId ||
+      req.query.siteId;
 
     if (!targetSiteId) {
       return res.status(400).json({ message: 'Site ID is required for site-scoped operation' });

@@ -1,4 +1,4 @@
-const BASE_URL = 'http://localhost:5000';
+const BASE_URL = process.env.TEST_API_URL || 'http://localhost:5000';
 
 async function runTests() {
   console.log('🧪 Starting SiteMaster Pro End-to-End API Security & Workflow Verification...');
@@ -38,7 +38,7 @@ async function runTests() {
   if (scopeViolationRes.status === 403) {
     console.log('🔒 Security PASS: Supervisor barred from accessing unassigned site!');
   } else {
-    console.warn(`⚠️ Warning: Expected 403 but got ${scopeViolationRes.status}`);
+    throw new Error('Expected 403 for an unassigned site, received ' + scopeViolationRes.status);
   }
 
   // 4. Test Stock Transfer (Master -> Site with Unit Cost)
@@ -62,7 +62,7 @@ async function runTests() {
     }),
   });
   const transferData = await transferRes.json();
-  console.log('Transfer Response Status:', transferRes.status);
+  if (!transferRes.ok) throw new Error('Stock transfer failed with HTTP ' + transferRes.status);
   if (transferRes.status === 200) {
     console.log(`✅ Transfer Successful! 50 ${masterItem.unit} of '${masterItem.name}' transferred to site. Updated Master Pool: ${transferData.updatedMasterQuantity}`);
   }
@@ -75,6 +75,7 @@ async function runTests() {
   const auditData = await auditRes.json();
   console.log('Available Audit Days:', auditData.availableDays);
   console.log(`Total Audit Log Entries Recorded: ${auditData.allLogs?.length || 0}`);
+  if (!auditRes.ok || !auditData.allLogs?.length) throw new Error('Expected persisted audit events');
   if (auditData.allLogs?.length > 0) {
     console.log('✅ Audit Logging System fully operational!');
   }

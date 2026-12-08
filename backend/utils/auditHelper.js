@@ -16,12 +16,14 @@ export async function logAudit({
   siteId = null,
   details,
   customDay = null,
+  session,
+  required = false,
 }) {
   try {
     if (!user) return;
     const dayStr = customDay || calculateDay();
     
-    await AuditLog.create({
+    const entry = new AuditLog({
       performedBy: user._id || user.id,
       userRole: user.role,
       userName: user.name || 'Unknown User',
@@ -33,7 +35,9 @@ export async function logAudit({
       day: dayStr,
       timestamp: new Date(),
     });
+    return await entry.save({ session });
   } catch (error) {
+    if (session || required) throw error;
     console.error('Audit Log Creation Error:', error);
   }
 }
