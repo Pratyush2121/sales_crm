@@ -19,8 +19,8 @@ dotenv.config();
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-const missingSecurityVariables = ['JWT_SECRET', 'JWT_REFRESH_SECRET']
-  .filter(key => !process.env[key]?.trim());
+const requiredEnvironment = ['MONGODB_URI', 'JWT_SECRET', 'JWT_REFRESH_SECRET'];
+const missingEnvironment = requiredEnvironment.filter(key => !process.env[key]?.trim());
 
 // Security Middlewares
 app.use(helmet({ crossOriginResourcePolicy: false }));
@@ -46,14 +46,17 @@ app.get('/health', (req, res) => {
 let connecting;
 
 const connectDB = async () => {
-  if (missingSecurityVariables.length) throw new Error('Missing ' + missingSecurityVariables.join(', '));
+  if (missingEnvironment.length) {
+    const error = new Error('Required backend environment is missing');
+    error.code = 'MISSING_CONFIGURATION';
+    throw error;
+  }
   if (mongoose.connection.readyState === 1) return;
   if (!connecting) {
     const uri = process.env.MONGODB_URI;
-    if (!uri) throw new Error('MONGODB_URI is required');
     connecting = mongoose.connect(uri, {
-      serverSelectionTimeoutMS: 10000,
-      connectTimeoutMS: 10000,
+      serverSelectionTimeoutMS: 5000,
+      connectTimeoutMS: 5000,
       maxPoolSize: 10,
     }).finally(() => {
       connecting = undefined;
@@ -62,12 +65,21 @@ const connectDB = async () => {
   await connecting;
 };
 
+function logDatabaseFailure(error) {
+  if (error.code === 'MISSING_CONFIGURATION') {
+    console.error('Missing backend environment variables:', missingEnvironment.join(', '));
+    return;
+  }
+  console.error('MongoDB unavailable:', error.name, error.code ?? '');
+}
+
 app.get('/ready', async (req, res) => {
   try {
     await connectDB();
     await mongoose.connection.db.command({ ping: 1 });
     return res.json({ status: 'ready' });
-  } catch {
+  } catch (error) {
+    logDatabaseFailure(error);
     return res.status(503).json({ status: 'unavailable' });
   }
 });
@@ -76,7 +88,7 @@ app.use(async (req, res, next) => {
   try {
     await connectDB();
   } catch (error) {
-    console.error('MongoDB connection failed:', error.name, error.code ?? '');
+    logDatabaseFailure(error);
     return res.status(503).json({ message: 'Database temporarily unavailable' });
   }
 
@@ -108,14 +120,13 @@ app.use((err, req, res, next) => {
   });
 });
 
-// Start local server if not on Vercel
+// Start the HTTP listener independently of the database so liveness stays available.
 if (!process.env.VERCEL) {
-  connectDB().then(() => {
-    app.listen(PORT, () => {
-      console.log('SiteMaster Pro API listening on port ' + PORT);
-    });
-  }).catch(error => {
-    console.error('Backend could not start:', missingSecurityVariables.length || !process.env.MONGODB_URI ? error.message : error.name);
+  const server = app.listen(PORT, () => {
+    console.log('SiteMaster Pro API listening on port ' + PORT);
+  });
+  server.on('error', error => {
+    console.error('HTTP listener could not start:', error.code ?? error.name);
     process.exitCode = 1;
   });
 }

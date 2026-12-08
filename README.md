@@ -19,7 +19,7 @@ Run `npm run dev` in `backend/` and `frontend/`. Vite serves on port `3000` and 
 
 For a separate frontend deployment, set `VITE_API_BASE_URL` to the backend origin before building. If your host rewrites `/api` to the backend, you can keep the frontend default. Configure the backend secrets in the hosting environment and build both repositories separately.
 
-`GET /health` checks whether the API process responds. `GET /ready` checks configuration and database connectivity. The app uses the database in `MONGODB_URI`. An empty database needs a master admin to be provisioned before first login. The fixture seed is for disposable test databases.
+`GET /health` checks whether the API process responds. `GET /ready` checks configuration and database connectivity. A database outage returns HTTP 503 from readiness and data endpoints while the HTTP process stays up. The app uses the database in `MONGODB_URI`. An empty database needs a master admin to be provisioned before first login. The fixture seed is for disposable test databases.
 
 If Atlas reports an authentication failure, confirm the **database user**, its password, its access to the intended database, and any URL encoding required in the driver URI. If Atlas reports a network access failure, verify the deployed backend's outbound connectivity and approved access to Atlas. Check readiness from the deployed backend after updating configuration.
 
