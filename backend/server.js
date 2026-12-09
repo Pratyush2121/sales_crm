@@ -1,9 +1,15 @@
 import express from 'express';
-import dotenv from 'dotenv';
 import cors from 'cors';
 import helmet from 'helmet';
 import mongoose from 'mongoose';
 
+import {
+  classifyDatabaseError,
+  connectDB,
+  getMissingEnv,
+  loadBackendEnv,
+  logDatabaseFailure,
+} from './utils/db.js';
 import authRoutes from './routes/authRoutes.js';
 import userRoutes from './routes/userRoutes.js';
 import siteRoutes from './routes/siteRoutes.js';
@@ -14,13 +20,23 @@ import dashboardRoutes from './routes/dashboardRoutes.js';
 import auditLogRoutes from './routes/auditLogRoutes.js';
 import siteFinanceRoutes from './routes/siteFinanceRoutes.js';
 
-dotenv.config();
+loadBackendEnv();
 
 const app = express();
+app.set('trust proxy', 1);
 const PORT = process.env.PORT || 5000;
 
 const requiredEnvironment = ['MONGODB_URI', 'JWT_SECRET', 'JWT_REFRESH_SECRET'];
-const missingEnvironment = requiredEnvironment.filter(key => !process.env[key]?.trim());
+const missingEnvironment = getMissingEnv(requiredEnvironment);
+
+const ensureDatabaseReady = async () => {
+  if (missingEnvironment.length) {
+    const error = new Error('Required backend environment is missing');
+    error.code = 'MISSING_CONFIGURATION';
+    throw error;
+  }
+  return connectDB();
+};
 
 // Security Middlewares
 app.use(helmet({ crossOriginResourcePolicy: false }));
@@ -43,52 +59,25 @@ app.get('/health', (req, res) => {
   res.json({ status: 'ok', service: 'SiteMaster Pro API', timestamp: new Date() });
 });
 
-let connecting;
-
-const connectDB = async () => {
-  if (missingEnvironment.length) {
-    const error = new Error('Required backend environment is missing');
-    error.code = 'MISSING_CONFIGURATION';
-    throw error;
-  }
-  if (mongoose.connection.readyState === 1) return;
-  if (!connecting) {
-    const uri = process.env.MONGODB_URI;
-    connecting = mongoose.connect(uri, {
-      serverSelectionTimeoutMS: 5000,
-      connectTimeoutMS: 5000,
-      maxPoolSize: 10,
-    }).finally(() => {
-      connecting = undefined;
-    });
-  }
-  await connecting;
-};
-
-function logDatabaseFailure(error) {
-  if (error.code === 'MISSING_CONFIGURATION') {
-    console.error('Missing backend environment variables:', missingEnvironment.join(', '));
-    return;
-  }
-  console.error('MongoDB unavailable:', error.name, error.code ?? '');
-}
-
 app.get('/ready', async (req, res) => {
   try {
-    await connectDB();
+    await ensureDatabaseReady();
     await mongoose.connection.db.command({ ping: 1 });
-    return res.json({ status: 'ready' });
+    return res.json({ status: 'ready', database: mongoose.connection.name });
   } catch (error) {
-    logDatabaseFailure(error);
-    return res.status(503).json({ status: 'unavailable' });
+    logDatabaseFailure(error, missingEnvironment);
+    return res.status(503).json({
+      status: 'unavailable',
+      reason: classifyDatabaseError(error).category,
+    });
   }
 });
 
 app.use(async (req, res, next) => {
   try {
-    await connectDB();
+    await ensureDatabaseReady();
   } catch (error) {
-    logDatabaseFailure(error);
+    logDatabaseFailure(error, missingEnvironment);
     return res.status(503).json({ message: 'Database temporarily unavailable' });
   }
 
@@ -124,6 +113,13 @@ app.use((err, req, res, next) => {
 if (!process.env.VERCEL) {
   const server = app.listen(PORT, () => {
     console.log('SiteMaster Pro API listening on port ' + PORT);
+    ensureDatabaseReady()
+      .then((conn) => {
+        console.log('MongoDB connected (db: ' + conn.name + ')');
+      })
+      .catch((error) => {
+        logDatabaseFailure(error, missingEnvironment);
+      });
   });
   server.on('error', error => {
     console.error('HTTP listener could not start:', error.code ?? error.name);

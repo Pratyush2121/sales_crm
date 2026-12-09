@@ -6,6 +6,7 @@ import Site from '../models/Site.js';
 import { protect } from '../middleware/authMiddleware.js';
 import { requireRole } from '../middleware/rbacMiddleware.js';
 import { logAudit } from '../utils/auditHelper.js';
+import { runTransaction } from '../utils/db.js';
 
 const router = express.Router();
 
@@ -77,7 +78,7 @@ router.post('/', async (req, res) => {
     const salt = await bcrypt.genSalt(10);
     const passwordHash = await bcrypt.hash(password, salt);
 
-    const newUser = await mongoose.connection.transaction(async session => {
+    const newUser = await runTransaction(async session => {
       const user = new User({ name, email: email.toLowerCase(), passwordHash, role });
       await syncSiteAssignments(user, assignedSiteIds ?? [], session);
       await logAudit({
@@ -99,7 +100,7 @@ router.post('/', async (req, res) => {
 router.patch('/:id/assignments', async (req, res) => {
   try {
     const { assignedSiteIds } = req.body;
-    const userToUpdate = await mongoose.connection.transaction(async session => {
+    const userToUpdate = await runTransaction(async session => {
       const user = await User.findById(req.params.id).session(session);
       if (!user) return null;
       await syncSiteAssignments(user, assignedSiteIds ?? [], session);

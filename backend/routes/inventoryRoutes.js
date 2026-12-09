@@ -8,6 +8,7 @@ import { requireRole } from '../middleware/rbacMiddleware.js';
 import { requireSiteAccess } from '../middleware/siteScopeMiddleware.js';
 import { upload, handleImageUpload } from '../middleware/uploadMiddleware.js';
 import { logAudit } from '../utils/auditHelper.js';
+import { runTransaction } from '../utils/db.js';
 
 const router = express.Router();
 
@@ -150,7 +151,7 @@ router.post('/transfer', requireRole(['master_admin']), async (req, res) => {
   }
 
   try {
-    const result = await mongoose.connection.transaction(async session => {
+    const result = await runTransaction(async session => {
       const targetSite = await Site.findById(siteId).session(session);
       if (!targetSite) return { status: 404, body: { message: 'Target site not found' } };
 

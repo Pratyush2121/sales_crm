@@ -7,6 +7,7 @@ import { protect } from '../middleware/authMiddleware.js';
 import { requireRole } from '../middleware/rbacMiddleware.js';
 import { requireSiteAccess } from '../middleware/siteScopeMiddleware.js';
 import { logAudit } from '../utils/auditHelper.js';
+import { runTransaction } from '../utils/db.js';
 
 const router = express.Router();
 
@@ -61,7 +62,7 @@ router.post('/', requireRole(['master_admin']), async (req, res) => {
       return res.status(400).json({ message: 'Site name and location are required' });
     }
 
-    const newSite = await mongoose.connection.transaction(async session => {
+    const newSite = await runTransaction(async session => {
       const site = new Site({
         name,
         location,
@@ -119,7 +120,7 @@ router.get('/:id', requireSiteAccess(), async (req, res) => {
 router.put('/:id', requireRole(['master_admin']), async (req, res) => {
   try {
     const { name, location, assignedSupervisorId, assignedAdminId, currentPaymentPhase } = req.body;
-    const site = await mongoose.connection.transaction(async session => {
+    const site = await runTransaction(async session => {
       const current = await Site.findById(req.params.id).session(session);
       if (!current) return null;
 

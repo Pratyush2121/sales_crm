@@ -1,4 +1,7 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import bcrypt from 'bcryptjs';
+import mongoose from 'mongoose';
 import User from './models/User.js';
 import Site from './models/Site.js';
 import PaymentPhase from './models/PaymentPhase.js';
@@ -7,13 +10,14 @@ import Activity from './models/Activity.js';
 import Request from './models/Request.js';
 import AuditLog from './models/AuditLog.js';
 import { calculateDay } from './utils/auditHelper.js';
+import { connectDB, logDatabaseFailure } from './utils/db.js';
 
 export async function seedDatabase() {
-  try {
-    const userCount = await User.countDocuments();
-    if (userCount > 0) {
-      return;
-    }
+  const userCount = await User.countDocuments();
+  if (userCount > 0) {
+    console.log(`Database already has ${userCount} user(s); skipping seed.`);
+    return;
+  }
 
     console.log('Seeding fresh database for SiteMaster Pro...');
 
@@ -199,7 +203,21 @@ export async function seedDatabase() {
     console.log('2. Admin:        admin@sitemaster.com');
     console.log('3. Supervisor:   supervisor@sitemaster.com');
     console.log('----------------------------------------------------');
-  } catch (error) {
-    console.error('Database seeding error:', error);
-  }
+}
+
+const isDirectExecution =
+  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isDirectExecution) {
+  connectDB()
+    .then(() => seedDatabase())
+    .catch((error) => {
+      logDatabaseFailure(error, ['MONGODB_URI']);
+      process.exitCode = 1;
+    })
+    .finally(async () => {
+      if (mongoose.connection.readyState !== 0) {
+        await mongoose.disconnect().catch(() => {});
+      }
+    });
 }
